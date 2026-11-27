@@ -43,7 +43,7 @@ class OracleQueries:
         return driver.makedsn(host=self.host, port=self.port, sid=self.sid)
 
     def connect(self):
-        self.conn = driver.connect(user=self.user, password=self.passwd, dsn=self.connectionString())
+        self.conn = driver.connect(user=self.user, password=self.passwd, dsn=self.connectionString(in_container=True)
         self.cursor = self.conn.cursor()
         return self
 
