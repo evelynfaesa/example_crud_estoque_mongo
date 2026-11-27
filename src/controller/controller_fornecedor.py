@@ -1,115 +1,135 @@
-import pandas as pd
-from model.fornecedores import Fornecedor
 from conexion.mongo_queries import MongoQueries
+from controller.entrada import ler_texto, ler_inteiro, confirmar
+from model.fornecedor import Fornecedor
+
 
 class Controller_Fornecedor:
-    def __init__(self):
-        self.mongo = MongoQueries()
-        
+
+    # ------------------------------------------------------------------
+    # INSERIR (edital 7.b)
+    # ------------------------------------------------------------------
     def inserir_fornecedor(self) -> Fornecedor:
-        # Cria uma nova conexão com o banco que permite alteração
-        self.mongo.connect()
+        print("\n--- Novo fornecedor ---")
+        with MongoQueries() as mongo:
+            cnpj = self._ler_cnpj()
+            if self.existe_cnpj(mongo, cnpj):
+                print(f"Já existe um fornecedor com o CNPJ {cnpj}.")
+                return None
 
-        # Solicita ao usuario o novo CNPJ
-        cnpj = input("CNPJ (Novo): ")
+            razao_social = ler_texto("Razão social", tamanho_max=100)
+            telefone = ler_texto("Telefone (opcional)", obrigatorio=False, tamanho_max=15)
+            email = ler_texto("E-mail (opcional)", obrigatorio=False, tamanho_max=100)
 
-        if self.verifica_existencia_fornecedor(cnpj):
-            # Solicita ao usuario a nova razão social
-            razao_social = input("Razão Social (Novo): ")
-            # Solicita ao usuario o novo nome fantasia
-            nome_fantasia = input("Nome Fantasia (Novo): ")
-            # Insere e persiste o novo fornecedor
-            self.mongo.db["fornecedores"].insert_one({"cnpj": cnpj, "razao_social": razao_social, "nome_fantasia": nome_fantasia})
-            # Recupera os dados do novo fornecedor criado transformando em um DataFrame
-            df_fornecedor = self.recupera_fornecedor(cnpj)
-            # Cria um novo objeto fornecedor
-            novo_fornecedor = Fornecedor(df_fornecedor.cnpj.values[0], df_fornecedor.razao_social.values[0], df_fornecedor.nome_fantasia.values[0])
-            # Exibe os atributos do novo fornecedor
-            print(novo_fornecedor.to_string())
-            self.mongo.close()
-            # Retorna o objeto novo_fornecedor para utilização posterior, caso necessário
-            return novo_fornecedor
-        else:
-            self.mongo.close()
-            print(f"O CNPJ {cnpj} já está cadastrado.")
-            return None
+            id_fornecedor = mongo.next_id("fornecedores", "id_fornecedor")
+            mongo.db["fornecedores"].insert_one({
+                "id_fornecedor": id_fornecedor,
+                "razao_social": razao_social,
+                "cnpj": cnpj,
+                "telefone": telefone,
+                "email": email,
+            })
+            fornecedor = self.buscar(mongo, id_fornecedor)
 
+        print("\nFornecedor cadastrado com sucesso:")
+        print(fornecedor.to_string())
+        return fornecedor
+
+    # ------------------------------------------------------------------
+    # ATUALIZAR (edital 7.d)
+    # ------------------------------------------------------------------
     def atualizar_fornecedor(self) -> Fornecedor:
-        # Cria uma nova conexão com o banco que permite alteração
-        self.mongo.connect()
+        with MongoQueries() as mongo:
+            id_fornecedor = ler_inteiro("\nCódigo do fornecedor que deseja alterar", minimo=1)
+            fornecedor = self.buscar(mongo, id_fornecedor)
+            if fornecedor is None:
+                print(f"O fornecedor de código {id_fornecedor} não existe.")
+                return None
 
-        # Solicita ao usuário o código do fornecedor a ser alterado
-        cnpj = int(input("CNPJ do fornecedor que deseja atualizar: "))
+            print("\nDados atuais:")
+            print(fornecedor.to_string())
+            print("\nDigite os novos valores (ENTER mantém o valor atual):")
 
-        # Verifica se o fornecedor existe na base de dados
-        if not self.verifica_existencia_fornecedor(cnpj):
-            # Solicita ao usuario a nova razão social
-            razao_social = input("Razão Social (Novo): ")
-            # Solicita ao usuario o novo nome fantasia
-            nome_fantasia = input("Nome Fantasia (Novo): ")            
-            # Atualiza o nome do fornecedor existente
-            self.mongo.db["fornecedores"].update_one({"cnpj":f"{cnpj}"},{"$set": {"razao_social":razao_social, "nome_fantasia":nome_fantasia}})
-            # Recupera os dados do novo fornecedor criado transformando em um DataFrame
-            df_fornecedor = self.recupera_fornecedor(cnpj)
-            # Cria um novo objeto fornecedor
-            fornecedor_atualizado = Fornecedor(df_fornecedor.cnpj.values[0], df_fornecedor.razao_social.values[0], df_fornecedor.nome_fantasia.values[0])
-            # Exibe os atributos do novo fornecedor
-            print(fornecedor_atualizado.to_string())
-            self.mongo.close()
-            # Retorna o objeto fornecedor_atualizado para utilização posterior, caso necessário
-            return fornecedor_atualizado
-        else:
-            self.mongo.close()
-            print(f"O CNPJ {cnpj} não existe.")
-            return None
+            razao_social = ler_texto("Razão social", tamanho_max=100, atual=fornecedor.get_razao_social())
+            telefone = ler_texto("Telefone", obrigatorio=False, tamanho_max=15,
+                                 atual=fornecedor.get_telefone() or "")
+            email = ler_texto("E-mail", obrigatorio=False, tamanho_max=100,
+                              atual=fornecedor.get_email() or "")
 
+            mongo.db["fornecedores"].update_one(
+                {"id_fornecedor": id_fornecedor},
+                {"$set": {"razao_social": razao_social,
+                          "telefone": telefone or None,
+                          "email": email or None}})
+            fornecedor = self.buscar(mongo, id_fornecedor)
+
+        print("\nFornecedor atualizado:")
+        print(fornecedor.to_string())
+        return fornecedor
+
+    # ------------------------------------------------------------------
+    # REMOVER (edital 7.c)
+    # ------------------------------------------------------------------
     def excluir_fornecedor(self):
-        # Cria uma nova conexão com o banco que permite alteração
-        self.mongo.connect()
+        with MongoQueries() as mongo:
+            id_fornecedor = ler_inteiro("\nCódigo do fornecedor que deseja remover", minimo=1)
+            fornecedor = self.buscar(mongo, id_fornecedor)
+            if fornecedor is None:
+                print(f"O fornecedor de código {id_fornecedor} não existe.")
+                return False
 
-        # Solicita ao usuário o CPF do fornecedor a ser alterado
-        cnpj = int(input("CNPJ do fornecedor que irá excluir: "))        
+            print(fornecedor.to_string())
+            if not confirmar("Deseja realmente remover este fornecedor?"):
+                print("Remoção cancelada.")
+                return "cancelado"   # volta ao menu principal (edital 7.c.5)
 
-        # Verifica se o fornecedor existe na base de dados
-        if not self.verifica_existencia_fornecedor(cnpj):            
-            # Recupera os dados do novo fornecedor criado transformando em um DataFrame
-            df_fornecedor = self.recupera_fornecedor(cnpj)
-            # Revome o fornecedor da tabela
-            self.mongo.db["fornecedores"].delete_one({"cnpj":f"{cnpj}"})
-            # Cria um novo objeto fornecedor para informar que foi removido
-            fornecedor_excluido = Fornecedor(df_fornecedor.cnpj.values[0], df_fornecedor.razao_social.values[0], df_fornecedor.nome_fantasia.values[0])
-            self.mongo.close()
-            # Exibe os atributos do fornecedor excluído
-            print("fornecedor Removido com Sucesso!")
-            print(fornecedor_excluido.to_string())
-        else:
-            self.mongo.close()
-            print(f"O CNPJ {cnpj} não existe.")
+            # (7.c.5.i) Verifica se o fornecedor é referenciado em outras coleções
+            filtro = {"id_fornecedor": id_fornecedor}
+            qtd_produtos = mongo.db["produtos"].count_documents(filtro)
+            qtd_compras = mongo.db["compras"].count_documents(filtro)
 
-    def verifica_existencia_fornecedor(self, cnpj:str=None, external:bool=False) -> bool:
-        if external:
-            # Cria uma nova conexão com o banco que permite alteração
-            self.mongo.connect()
+            if qtd_produtos > 0 or qtd_compras > 0:
+                print(f"\nAtenção: este fornecedor possui {qtd_produtos} produto(s) e "
+                      f"{qtd_compras} compra(s) cadastrados.")
+                if not confirmar("Deseja remover também esses documentos e os itens de compra ligados a eles?"):
+                    print("O fornecedor não pode ser removido enquanto tiver documentos ligados a ele.")
+                    return False
 
-        # Recupera os dados do novo fornecedor criado transformando em um DataFrame
-        df_fornecedor = pd.DataFrame(self.mongo.db["fornecedores"].find({"cnpj":f"{cnpj}"}, {"cnpj": 1, "razao_social": 1, "nome_fantasia": 1, "_id": 0}))
+                # Remove na ordem certa: primeiro as coleções filhas, depois a mãe
+                ids_compras = mongo.db["compras"].distinct("id_compra", filtro)
+                ids_produtos = mongo.db["produtos"].distinct("id_produto", filtro)
+                mongo.db["itens_compra"].delete_many({"$or": [
+                    {"id_compra": {"$in": ids_compras}},
+                    {"id_produto": {"$in": ids_produtos}},
+                ]})
+                mongo.db["compras"].delete_many(filtro)
+                mongo.db["produtos"].delete_many(filtro)
 
-        if external:
-            # Fecha a conexão com o Mongo
-            self.mongo.close()
+            mongo.db["fornecedores"].delete_one(filtro)
 
-        return df_fornecedor.empty
+        print("\nFornecedor removido com sucesso:")
+        print(fornecedor.to_string())
+        return True
 
-    def recupera_fornecedor(self, cnpj:str=None, external:bool=False) -> pd.DataFrame:
-        if external:
-            # Cria uma nova conexão com o banco que permite alteração
-            self.mongo.connect()
+    # ------------------------------------------------------------------
+    # Funções de apoio
+    # ------------------------------------------------------------------
+    def existe_cnpj(self, mongo: MongoQueries, cnpj: str) -> bool:
+        return mongo.db["fornecedores"].count_documents({"cnpj": cnpj}) > 0
 
-        # Recupera os dados do novo cliente criado transformando em um DataFrame
-        df_cliente = pd.DataFrame(list(self.mongo.db["fornecedores"].find({"cnpj":f"{cnpj}"}, {"cnpj": 1, "razao_social": 1, "nome_fantasia": 1, "_id": 0})))
+    def _ler_cnpj(self) -> str:
+        while True:
+            cnpj = input("CNPJ (somente números): ").strip()
+            cnpj = "".join(c for c in cnpj if c.isdigit())
+            if len(cnpj) == 14:
+                return cnpj
+            print("O CNPJ deve ter 14 dígitos.")
 
-        if external:
-            # Fecha a conexão com o Mongo
-            self.mongo.close()
+    @staticmethod
+    def de_documento(doc: dict) -> Fornecedor:
+        """Transforma um documento da coleção fornecedores em objeto Fornecedor."""
+        return Fornecedor(doc["id_fornecedor"], doc["razao_social"], doc["cnpj"],
+                          doc.get("telefone"), doc.get("email"))
 
-        return df_cliente
+    def buscar(self, mongo: MongoQueries, id_fornecedor: int) -> Fornecedor:
+        doc = mongo.db["fornecedores"].find_one({"id_fornecedor": id_fornecedor})
+        return self.de_documento(doc) if doc else None

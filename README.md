@@ -1,131 +1,209 @@
-# Exemplo de Sistema em Python fazendo CRUD no MongoDB
+# Sistema de Controle de Estoque (MongoDB)
 
-Esse sistema de exemplo é composto por um conjunto de coleções(collections) que representam pedidos de vendas, contendo coleções como: clientes, fornecedores, produtos, pedidos e itens de pedido.
+Trabalho C3 da disciplina **Banco de Dados** (Faesa, 2026/2), orientado pelo professor **Howard Roatti**.
 
-O sistema exige que as coleções existam, então basta executar o script Python a seguir para criação das coleções e preenchimento de dados de exemplos:
-```shell
-~$ python createCollectionsAndData.py
+Aplicação de console em Python integrada ao banco de dados não relacional **MongoDB**, com controle de
+fornecedores, produtos, compras e itens de compra, e relatórios de quantidade comprada, itens de compra
+e estoque baixo.
+
+Este projeto é a continuação da C2 ([Sistema-de-Controle-de-Estoque---BD](https://github.com/evelynfaesa/Sistema-de-Controle-de-Estoque---BD)),
+que usava Oracle. As tabelas da C2 viraram coleções com o mesmo nome e os mesmos campos, e os comandos SQL
+foram substituídos por comandos do MongoDB executados com a biblioteca `pymongo`.
+
+**Vídeo demonstrativo:** _(adicionar o link do vídeo aqui)_
+
+## Integrantes
+
+| Nome | GitHub |
+|---|---|
+| Evelyn Constantino Bandeira | evelynfaesa |
+| Graciellen Reis Fagundes | graciellyfagundess |
+| Micaellen Reis Fagundes | micafagundesfaesa |
+
+## Funcionalidades
+
+- **Splash screen** com o nome do sistema, o total de documentos de cada coleção (`count_documents`),
+  os integrantes do grupo e os dados da disciplina.
+- **Relatórios:**
+  1. Quantidade comprada por produto: agrupamento com `$group`.
+  2. Itens de compra: junção das coleções `itens_compra`, `compras`, `fornecedores` e `produtos` com `$lookup`.
+  3. Produtos com estoque baixo: filtro com `$expr` e junção com o fornecedor.
+- **Inserir, remover e atualizar** documentos de fornecedores, produtos, compras e itens de compra.
+- **Estoque automático:** inserir, alterar ou remover um item de compra ajusta a quantidade em estoque do produto.
+- **Integridade na remoção:** ao remover um documento referenciado em outra coleção, o sistema avisa
+  e pergunta se deseja remover também os documentos dependentes.
+
+## Modelo relacional
+
+O diagrama relacional está em [`diagrams/diagrama_relacional.png`](diagrams/diagrama_relacional.png).
+
+```mermaid
+erDiagram
+    FORNECEDORES ||--o{ PRODUTOS : "fornece"
+    FORNECEDORES ||--o{ COMPRAS : "recebe pedidos de compra"
+    COMPRAS ||--|{ ITENS_COMPRA : "contem"
+    PRODUTOS ||--o{ ITENS_COMPRA : "e comprado em"
+
+    FORNECEDORES {
+        NUMBER id_fornecedor PK "obrigatorio"
+        VARCHAR2 razao_social "obrigatorio, ate 100"
+        CHAR cnpj UK "obrigatorio, 14 digitos"
+        VARCHAR2 telefone "opcional, ate 15"
+        VARCHAR2 email "opcional, ate 100"
+    }
+
+    PRODUTOS {
+        NUMBER id_produto PK "obrigatorio"
+        VARCHAR2 nome "obrigatorio, ate 100"
+        VARCHAR2 categoria "obrigatorio, ate 50"
+        VARCHAR2 unidade_medida "obrigatorio, ate 10"
+        NUMBER preco_custo "obrigatorio, 10,2, maior que 0"
+        NUMBER qtd_estoque "obrigatorio, padrao 0, maior ou igual a 0"
+        NUMBER estoque_minimo "obrigatorio, maior ou igual a 0"
+        NUMBER id_fornecedor FK "obrigatorio"
+    }
+
+    COMPRAS {
+        NUMBER id_compra PK "obrigatorio"
+        DATE data_compra "obrigatorio"
+        NUMBER id_fornecedor FK "obrigatorio"
+    }
+
+    ITENS_COMPRA {
+        NUMBER id_compra PK, FK "obrigatorio"
+        NUMBER id_produto PK, FK "obrigatorio"
+        NUMBER quantidade "obrigatorio, maior que 0"
+        NUMBER preco_unitario "obrigatorio, 10,2, maior que 0"
+    }
 ```
-**Atenção: tendo em vista que esse projeto é continuidade do [example_crud_oracle](https://github.com/howardroatti/example_crud_oracle), é importante que as tabelas do Oracle existam e estejam preenchidas, pois o script _createCollectionsAndData.py_ irá realizar uma consulta em cada uma das tabelas e preencher as _collections_ com os novos _documents_.**
 
-Para executar o sistema basta executar o script Python a seguir:
-```shell
-~$ python principal.py
+### Como o modelo foi levado para o MongoDB
+
+- **Tabelas viram coleções** com o mesmo nome: `fornecedores`, `produtos`, `compras` e `itens_compra`.
+  Cada registro é um documento com os mesmos campos da tabela.
+- **Chaves primárias:** índices únicos em `id_fornecedor`, `id_produto`, `id_compra` e no par
+  (`id_compra`, `id_produto`). O CNPJ também tem índice único.
+- **Chaves estrangeiras:** o documento guarda o código do documento relacionado (por exemplo,
+  `id_fornecedor` em `produtos`). A junção é feita com `$lookup`.
+- **Sequences:** o próximo código é o maior código existente na coleção mais 1.
+
+## Estrutura do repositório
+
+```
+.
+├── README.md
+├── requirements.txt
+├── diagrams/
+│   └── diagrama_relacional.png
+└── src/
+    ├── createCollectionsAndData.py  # script de criação das coleções (copia os dados da C2)
+    ├── principal.py                 # programa principal (menus)
+    ├── conexion/
+    │   ├── mongo_queries.py         # conexão com o MongoDB
+    │   ├── oracle_queries.py        # conexão com o Oracle (usada só pelo script de criação)
+    │   └── passphrase/
+    │       ├── authentication.mongo  # usuário e senha do MongoDB
+    │       └── authentication.oracle # usuário e senha do Oracle
+    ├── model/                       # classes das entidades
+    ├── controller/                  # inserir, atualizar e remover documentos
+    ├── reports/                     # consultas (pipelines de agregação) e exibição dos relatórios
+    └── utils/                       # menus, leitura de dados, splash screen e dados de exemplo
 ```
 
-## Organização
-- [diagrams](diagrams): Nesse diretório está o [diagrama relacional](diagrams/DIAGRAMA_RELACIONAL_PEDIDOS.pdf) (lógico) do sistema.
-    * O sistema possui cinco entidades: PRODUTOS, CLIENTES, FORNECEDORES, PEDIDOS e ITENS_PEDIDO
-- [src](src): Nesse diretório estão os scripts do sistema
-    * [conexion](src/conexion): Nesse repositório encontra-se o [módulo de conexão com o banco de dados Oracle](src/conexion/oracle_queries.py) e o [módulo de conexão com o banco de dados Mongo](src/conexion/mongo_queries.py). Esses módulos possuem algumas funcionalidades úteis para execução de instruções. O módulo do Oracle permite obter como resultado das queries JSON, Matriz e Pandas DataFrame. Já o módulo do Mongo apenas realiza a conexão, os métodos CRUD e de recuperação de dados são implementados diretamente nos objetos controladores (_Controllers_) e no objeto de Relatório (_reports_).
-      - Exemplo de utilização para consultas simples no Oracle:
+## Requisitos
 
-        ```python
-        def listar_clientes(self, oracle:OracleQueries, need_connect:bool=False):
-            query = """
-                    select c.cpf
-                        , c.nome 
-                    from clientes c
-                    order by c.nome
-                    """
-            if need_connect:
-                oracle.connect()
-            print(oracle.sqlToDataFrame(query))
-        ```
-      - Exemplo de utilização para alteração de registros no Oracle
+- Linux (ambiente da VM da disciplina)
+- Python 3.9 ou superior
+- MongoDB em execução em `localhost:27017`
+- Biblioteca Python `pymongo`
+- Para copiar os dados da C2: Oracle em `localhost:1521` (SID `XE`) e a biblioteca `cx_Oracle`
+  (já instalada na VM; em outra máquina pode ser usada a `oracledb`)
 
-        ```python
-        from conexion.oracle_queries import OracleQueries
-        def inserir_cliente(self) -> Cliente:
-            # Cria uma nova conexão com o banco que permite alteração
-            oracle = OracleQueries(can_write=True)
-            oracle.connect()
+## Como executar (Linux)
 
-            # Solicita ao usuario o novo CPF
-            cpf = input("CPF (Novo): ")
+**1. Clonar o repositório**
 
-            if self.verifica_existencia_cliente(oracle, cpf):
-                # Solicita ao usuario o novo nome
-                nome = input("Nome (Novo): ")
-                # Insere e persiste o novo cliente
-                oracle.write(f"insert into clientes values ('{cpf}', '{nome}')")
-                # Recupera os dados do novo cliente criado transformando em um DataFrame
-                df_cliente = oracle.sqlToDataFrame(f"select cpf, nome from clientes where cpf = '{cpf}'")
-                # Cria um novo objeto Cliente
-                novo_cliente = Cliente(df_cliente.cpf.values[0], df_cliente.nome.values[0])
-                # Exibe os atributos do novo cliente
-                print(novo_cliente.to_string())
-                # Retorna o objeto novo_cliente para utilização posterior, caso necessário
-                return novo_cliente
-            else:
-                print(f"O CPF {cpf} já está cadastrado.")
-                return None
-        ```
-      - Caso esteja utilizando na máquina virtual antiga, você precisará alterar o método connect de:
-          ```python
-          self.conn = cx_Oracle.connect(user=self.user,
-                                  password=self.passwd,
-                                  dsn=self.connectionString()
-                                  )
-          ```
-        Para:
-          ```python
-          self.conn = cx_Oracle.connect(user=self.user,
-                                  password=self.passwd,
-                                  dsn=self.connectionString(in_container=True)
-                                  )
-          ```
-      - Exemplo de utilização para conexão no Mongo;
-      ```python
-            # Importa o módulo MongoQueries
-            from conexion.mongo_queries import MongoQueries
-            
-            # Cria o objeto MongoQueries
-            mongo = MongoQueries()
+```bash
+git clone https://github.com/evelynfaesa/example_crud_estoque_mongo.git
+cd example_crud_estoque_mongo
+```
 
-            # Realiza a conexão com o Mongo
-            mongo.connect()
+**2. Criar o ambiente virtual e instalar as dependências**
 
-            """<inclua aqui suas declarações>"""
+```bash
+python3 -m venv --system-site-packages .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
 
-            # Fecha a conexão com o Mong
-            mongo.close()
-      ```
-      - Exemplo de criação de um documento no Mongo:
-      ```python
-            from conexion.mongo_queries import MongoQueries
-            import pandas as pd
-            
-            # Cria o objeto MongoQueries
-            mongo = MongoQueries()
+A opção `--system-site-packages` deixa o ambiente virtual usar o `cx_Oracle` que já está instalado na VM.
 
-            # Realiza a conexão com o Mongo
-            mongo.connect()
+**3. Conferir se o MongoDB está em execução**
 
-            # Solicita ao usuario o novo CPF
-            cpf = input("CPF (Novo): ")
-            # Solicita ao usuario o novo nome
-            nome = input("Nome (Novo): ")
-            # Insere e persiste o novo cliente
-            mongo.db["clientes"].insert_one({"cpf": cpf, "nome": nome})
-            # Recupera os dados do novo cliente criado transformando em um DataFrame
-            df_cliente = pd.DataFrame(list(mongo.db["clientes"].find({"cpf":f"{cpf}"}, {"cpf": 1, "nome": 1, "_id": 0})))
-            # Exibe os dados do cliente em formato DataFrame
-            print(df_cliente)
+```bash
+sudo systemctl start mongod
+sudo systemctl status mongod
+```
 
-            # Fecha a conexão com o Mong
-            mongo.close()
-      ```
-    * [controller](src/controller/): Nesse diretório encontram-sem as classes controladoras, responsáveis por realizar inserção, alteração e exclusão dos registros das tabelas.
-    * [model](src/model/): Nesse diretório encontram-ser as classes das entidades descritas no [diagrama relacional](diagrams/DIAGRAMA_RELACIONAL_PEDIDOS.pdf)
-    * [reports](src/reports/) Nesse diretório encontra-se a [classe](src/reports/relatorios.py) responsável por gerar todos os relatórios do sistema
-    * [utils](src/utils/): Nesse diretório encontram-se scripts de [configuração](src/utils/config.py) e automatização da [tela de informações iniciais](src/utils/splash_screen.py)
-    * [createCollectionsAndData.py](src/createCollectionsAndData.py): Script responsável por criar as tabelas e registros fictícios. Esse script deve ser executado antes do script [principal.py](src/principal.py) para gerar as tabelas, caso não execute os scripts diretamente no SQL Developer ou em alguma outra IDE de acesso ao Banco de Dados.
-    * [principal.py](src/principal.py): Script responsável por ser a interface entre o usuário e os módulos de acesso ao Banco de Dados. Deve ser executado após a criação das tabelas.
+**4. Configurar o usuário do MongoDB**
 
-### Bibliotecas Utilizadas
-- [requirements.txt](src/requirements.txt): `pip install -r requirements.txt`
+O arquivo `src/conexion/passphrase/authentication.mongo` guarda o usuário e a senha no formato
+`usuario,senha`. Ele já vem com o usuário da VM da disciplina (`labdatabase`). Se o seu MongoDB não
+exigir senha, o programa percebe isso sozinho e conecta sem autenticação.
 
-## Contato
-- [LinkedIn](https://linkedin.com/in/howardroatti)
-- [E-Mail](mailto:howardcruzroatti@gmail.com)
+**5. Criar as coleções**
+
+Execute os comandos de dentro da pasta `src`. Há duas formas:
+
+*a) Copiando os dados da C2 (Oracle).* As tabelas da C2 precisam existir no Oracle. O usuário e a senha
+do Oracle ficam no arquivo `src/conexion/passphrase/authentication.oracle` (formato `usuario,senha`, já
+preenchido com o usuário da VM). A conexão usa `localhost:1521`, SID `XE`, como no projeto de exemplo.
+
+```bash
+cd src
+python3 createCollectionsAndData.py
+```
+
+*b) Sem Oracle, com os dados de exemplo* (os mesmos do `inserir_dados_exemplo.sql` da C2):
+
+```bash
+cd src
+python3 createCollectionsAndData.py --exemplo
+```
+
+Nos dois casos, as coleções que já existirem são apagadas e criadas de novo.
+
+**6. Executar o programa**
+
+```bash
+python3 principal.py
+```
+
+## Como usar
+
+1. Ao iniciar, a **splash screen** mostra o total de documentos de cada coleção. Pressione Enter para continuar.
+2. No **menu principal**, escolha uma opção digitando o número:
+   `1` Relatórios, `2` Inserir, `3` Remover, `4` Atualizar, `5` Sair.
+3. Em **Relatórios**, escolha um dos três relatórios; `0` volta ao menu principal.
+4. Em **Inserir, Remover e Atualizar**, escolha a coleção (fornecedores, produtos, compras ou itens de compra).
+   - *Inserir:* informe cada campo solicitado.
+   - *Remover:* o sistema lista os documentos, você informa o código e confirma. Se responder "Não"
+     na confirmação, volta ao menu principal.
+   - *Atualizar:* o sistema lista os documentos, você informa o código e digita os novos valores
+     (Enter mantém o valor atual); o documento atualizado é exibido ao final.
+5. Depois de cada operação, o sistema pergunta se deseja continuar (`S`/`N`):
+   `S` volta ao menu de coleções da mesma ação; `N` volta ao menu principal.
+
+### Ordem recomendada para o primeiro uso
+
+Como existem dependências entre as coleções, cadastre nesta ordem:
+**fornecedor → produto → compra → item de compra**.
+
+## Regras de negócio
+
+- O CNPJ do fornecedor é único e tem 14 dígitos.
+- Todo produto pertence a um fornecedor, e uma compra só aceita itens de produtos do fornecedor da compra.
+- Preços e quantidades de itens devem ser maiores que zero; o estoque nunca fica negativo.
+- Um produto aparece uma única vez em cada compra.
+- As consultas e alterações são escritas diretamente com os comandos do MongoDB (`find`, `insert_one`,
+  `update_one`, `delete_many`, `aggregate` etc.), sem bibliotecas que montem as consultas, conforme o edital.

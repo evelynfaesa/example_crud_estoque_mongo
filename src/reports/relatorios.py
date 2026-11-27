@@ -1,382 +1,184 @@
+from datetime import date, datetime
+
 from conexion.mongo_queries import MongoQueries
-import pandas as pd
-from pymongo import ASCENDING, DESCENDING
+
+
+def lookup(colecao: str, campo_local: str, campo_estrangeiro: str, como: str) -> list:
+    """Etapas de junção ($lookup + $unwind) de um documento com o documento relacionado."""
+    return [
+        {"$lookup": {"from": colecao, "localField": campo_local,
+                     "foreignField": campo_estrangeiro, "as": como}},
+        {"$unwind": f"${como}"},
+    ]
+
 
 class Relatorio:
+    """Monta as consultas (pipelines de agregação do MongoDB) e mostra o resultado em forma de tabela."""
+
     def __init__(self):
-        pass
+        # ---------------------------------------------------------------
+        # Relatório 1 - agrupamento (edital 7.a.1.i):
+        # quantidade total comprada e valor total de cada produto
+        # ---------------------------------------------------------------
+        self.query_quantidade_por_produto = [
+            {"$group": {
+                "_id": "$id_produto",
+                "quantidade_comprada": {"$sum": "$quantidade"},
+                "valor_total": {"$sum": {"$multiply": ["$quantidade", "$preco_unitario"]}},
+            }},
+            *lookup("produtos", "_id", "id_produto", "produto"),
+            {"$project": {
+                "_id": 0,
+                "codigo": "$_id",
+                "produto": "$produto.nome",
+                "unidade": "$produto.unidade_medida",
+                "quantidade_comprada": 1,
+                "valor_total": {"$round": ["$valor_total", 2]},
+            }},
+            {"$sort": {"quantidade_comprada": -1, "produto": 1}},
+        ]
 
-    def get_relatorio_pedidos_e_itens(self):
-        # Cria uma nova conexão com o banco
-        mongo = MongoQueries()
-        mongo.connect()
-        # Recupera os dados transformando em um DataFrame
-        query_result = mongo.db.pedidos.aggregate([{
-                                                    "$lookup":{"from":"itens_pedido",
-                                                               "localField":"codigo_pedido",
-                                                               "foreignField":"codigo_pedido",
-                                                               "as":"item"
-                                                              }
-                                                   },
-                                                   {
-                                                    "$unwind": { "path": "$item"}
-                                                   },
-                                                   {
-                                                    "$lookup":{"from":"clientes",
-                                                               "localField":"cpf",
-                                                               "foreignField":"cpf",
-                                                               "as":"cliente"
-                                                              }
-                                                   },
-                                                   {
-                                                    "$unwind": { "path": "$cliente" }
-                                                   },
-                                                   {
-                                                    "$lookup":{"from":"fornecedores",
-                                                               "localField":"cnpj",
-                                                               "foreignField":"cnpj",
-                                                               "as":"fornecedor"
-                                                              }
-                                                   },
-                                                   {
-                                                    "$unwind": {"path": "$fornecedor"}
-                                                   },
-                                                   {
-                                                    "$lookup":{"from":'produtos',
-                                                               "localField":"item.codigo_produto",
-                                                               "foreignField":"codigo_produto",
-                                                               "as":"produto"
-                                                              }
-                                                   },
-                                                   {
-                                                    "$unwind": {"path": "$produto"}
-                                                   },
-                                                   {
-                                                    "$project": {"codigo_pedido": 1,
-                                                                 "codigo_item_pedido": "$item.codigo_item_pedido",
-                                                                 "cliente": "$cliente.nome",
-                                                                 "data_pedido":1,
-                                                                 "fornecedor": "$fornecedor.razao_social",
-                                                                 "produto": "$produto.descricao_produto",
-                                                                 "quantidade": "$item.quantidade",
-                                                                 "valor_unitario": "$item.valor_unitario",
-                                                                 "valor_total": {'$multiply':['$item.quantidade','$item.valor_unitario']},
-                                                                 "_id": 0
-                                                                }
-                                                   }])
-        
-        df_pedidos_itens = pd.DataFrame(list(query_result))
-        # Fecha a conexão com o Mongo
-        mongo.close()
-        # Exibe o resultado
-        print(df_pedidos_itens)
-        input("Pressione Enter para Sair do Relatório de Pedidos")
+        # ---------------------------------------------------------------
+        # Relatório 2 - junção (edital 7.a.1.ii):
+        # itens de compra com a compra, o fornecedor e o produto
+        # ---------------------------------------------------------------
+        self.query_itens_compra = [
+            *lookup("compras", "id_compra", "id_compra", "compra"),
+            *lookup("fornecedores", "compra.id_fornecedor", "id_fornecedor", "fornecedor"),
+            *lookup("produtos", "id_produto", "id_produto", "produto"),
+            {"$project": {
+                "_id": 0,
+                "compra": "$id_compra",
+                "data": "$compra.data_compra",
+                "fornecedor": "$fornecedor.razao_social",
+                "cod_produto": "$id_produto",
+                "produto": "$produto.nome",
+                "quantidade": 1,
+                "preco_unitario": 1,
+                "valor_item": {"$round": [{"$multiply": ["$quantidade", "$preco_unitario"]}, 2]},
+            }},
+            {"$sort": {"data": 1, "compra": 1, "produto": 1}},
+        ]
 
-    def get_relatorio_pedidos_por_fornecedor(self):
-        # Cria uma nova conexão com o banco
-        mongo = MongoQueries()
-        mongo.connect()
-        # Recupera os dados transformando em um DataFrame
-        query_result = mongo.db["pedidos"].aggregate([
-                                                    {
-                                                        '$group': {
-                                                            '_id': '$cnpj', 
-                                                            'qtd_pedidos': {
-                                                                '$sum': 1
-                                                            }
-                                                        }
-                                                    }, {
-                                                        '$project': {
-                                                            'cnpj': '$_id', 
-                                                            'qtd_pedidos': 1, 
-                                                            '_id': 0
-                                                        }
-                                                    }, {
-                                                        '$lookup': {
-                                                            'from': 'pedidos', 
-                                                            'localField': 'cnpj', 
-                                                            'foreignField': 'cnpj', 
-                                                            'as': 'pedido'
-                                                        }
-                                                    }, {
-                                                        '$unwind': {
-                                                            'path': '$pedido'
-                                                        }
-                                                    }, {
-                                                        '$project': {
-                                                            'cnpj': 1, 
-                                                            'qtd_pedidos': 1, 
-                                                            'pedido': '$pedido.codigo_pedido', 
-                                                            '_id': 0
-                                                        }
-                                                    }, {
-                                                        '$lookup': {
-                                                            'from': 'itens_pedido', 
-                                                            'localField': 'pedido', 
-                                                            'foreignField': 'codigo_pedido', 
-                                                            'as': 'item'
-                                                        }
-                                                    }, {
-                                                        '$unwind': {
-                                                            'path': '$item'
-                                                        }
-                                                    }, {
-                                                        '$project': {
-                                                            'cnpj': 1, 
-                                                            'qtd_pedidos': 1, 
-                                                            'quantidade': '$item.quantidade', 
-                                                            'valor_unitario': '$item.valor_unitario', 
-                                                            '_id': 0
-                                                        }
-                                                    }, {
-                                                        '$group': {
-                                                            '_id': {
-                                                                'cnpj': '$cnpj', 
-                                                                'qtd_pedidos': '$qtd_pedidos'
-                                                            }, 
-                                                            'valor_total': {
-                                                                '$sum': {
-                                                                    '$multiply': [
-                                                                        '$quantidade', '$valor_unitario'
-                                                                    ]
-                                                                }
-                                                            }
-                                                        }
-                                                    }, {
-                                                        '$unwind': {
-                                                            'path': '$_id'
-                                                        }
-                                                    }, {
-                                                        '$project': {
-                                                            'cnpj': '$_id.cnpj', 
-                                                            'qtd_pedidos': '$_id.qtd_pedidos', 
-                                                            'valor_total': '$valor_total', 
-                                                            '_id': 0
-                                                        }
-                                                    }, {
-                                                        '$lookup': {
-                                                            'from': 'fornecedores', 
-                                                            'localField': 'cnpj', 
-                                                            'foreignField': 'cnpj', 
-                                                            'as': 'fornecedor'
-                                                        }
-                                                    }, {
-                                                        '$unwind': {
-                                                            'path': '$fornecedor'
-                                                        }
-                                                    }, {
-                                                        '$project': {
-                                                            'empresa': '$fornecedor.nome_fantasia', 
-                                                            'qtd_pedidos': 1, 
-                                                            'valor_total': 1, 
-                                                            '_id': 0
-                                                        }
-                                                    }, {
-                                                        '$sort': {
-                                                            'empresa': 1
-                                                        }
-                                                    }
-                                                ])
-        df_pedidos_fornecedor = pd.DataFrame(list(query_result))
-        # Fecha a conexão com o Mongo
-        mongo.close()
-        # Exibe o resultado
-        print(df_pedidos_fornecedor[["empresa", "qtd_pedidos", "valor_total"]])
-        input("Pressione Enter para Sair do Relatório de Fornecedores")
+        # ---------------------------------------------------------------
+        # Relatório 3 - junção + filtro: produtos abaixo do estoque mínimo
+        # ---------------------------------------------------------------
+        self.query_estoque_baixo = [
+            {"$match": {"$expr": {"$lt": ["$qtd_estoque", "$estoque_minimo"]}}},
+            *lookup("fornecedores", "id_fornecedor", "id_fornecedor", "fornecedor"),
+            {"$project": {
+                "_id": 0,
+                "codigo": "$id_produto",
+                "produto": "$nome",
+                "estoque_atual": "$qtd_estoque",
+                "estoque_minimo": 1,
+                "faltam": {"$subtract": ["$estoque_minimo", "$qtd_estoque"]},
+                "fornecedor": "$fornecedor.razao_social",
+                "telefone": "$fornecedor.telefone",
+            }},
+            {"$sort": {"faltam": -1}},
+        ]
+
+        # ---------------------------------------------------------------
+        # Listagens usadas antes de remover/atualizar (edital 7.c.3 e 7.d.3)
+        # ---------------------------------------------------------------
+        self.query_fornecedores = [
+            {"$project": {"_id": 0, "codigo": "$id_fornecedor", "razao_social": 1, "cnpj": 1,
+                          "telefone": 1, "email": 1}},
+            {"$sort": {"razao_social": 1}},
+        ]
+
+        self.query_produtos = [
+            *lookup("fornecedores", "id_fornecedor", "id_fornecedor", "fornecedor"),
+            {"$project": {"_id": 0, "codigo": "$id_produto", "produto": "$nome", "categoria": 1,
+                          "unidade": "$unidade_medida", "preco_custo": 1, "estoque": "$qtd_estoque",
+                          "minimo": "$estoque_minimo", "fornecedor": "$fornecedor.razao_social"}},
+            {"$sort": {"produto": 1}},
+        ]
+
+        self.query_compras = [
+            *lookup("fornecedores", "id_fornecedor", "id_fornecedor", "fornecedor"),
+            {"$project": {"_id": 0, "codigo": "$id_compra", "data": "$data_compra",
+                          "fornecedor": "$fornecedor.razao_social"}},
+            {"$sort": {"codigo": 1}},
+        ]
+
+    # ------------------------------------------------------------------
+    # Relatórios do menu "Relatórios"
+    # ------------------------------------------------------------------
+    def get_relatorio_quantidade_por_produto(self):
+        """Relatório 1 - agrupamento."""
+        self._executar("QUANTIDADE COMPRADA POR PRODUTO", "itens_compra", self.query_quantidade_por_produto,
+                       colunas=["codigo", "produto", "unidade", "quantidade_comprada", "valor_total"])
+
+    def get_relatorio_itens_compra(self):
+        """Relatório 2 - junção de coleções."""
+        self._executar("ITENS DE COMPRA", "itens_compra", self.query_itens_compra,
+                       colunas=["compra", "data", "fornecedor", "cod_produto", "produto",
+                                "quantidade", "preco_unitario", "valor_item"])
+
+    def get_relatorio_estoque_baixo(self):
+        """Relatório 3 - produtos abaixo do estoque mínimo."""
+        self._executar("PRODUTOS COM ESTOQUE BAIXO", "produtos", self.query_estoque_baixo,
+                       colunas=["codigo", "produto", "estoque_atual", "estoque_minimo", "faltam",
+                                "fornecedor", "telefone"],
+                       mensagem_vazio="Nenhum produto está abaixo do estoque mínimo.")
+
+    # ------------------------------------------------------------------
+    # Listagens usadas antes de remover/atualizar
+    # ------------------------------------------------------------------
+    def get_relatorio_fornecedores(self):
+        self._executar("FORNECEDORES", "fornecedores", self.query_fornecedores,
+                       colunas=["codigo", "razao_social", "cnpj", "telefone", "email"])
 
     def get_relatorio_produtos(self):
-        # Cria uma nova conexão com o banco
-        mongo = MongoQueries()
-        mongo.connect()
-        # Recupera os dados transformando em um DataFrame
-        query_result = mongo.db["produtos"].find({}, 
-                                                 {"codigo_produto": 1, 
-                                                  "descricao_produto": 1, 
-                                                  "_id": 0
-                                                 }).sort("descricao_produto", ASCENDING)
-        df_produto = pd.DataFrame(list(query_result))
-        # Fecha a conexão com o Mongo
-        mongo.close()
-        # Exibe o resultado
-        print(df_produto)        
-        input("Pressione Enter para Sair do Relatório de Produtos")
+        self._executar("PRODUTOS", "produtos", self.query_produtos,
+                       colunas=["codigo", "produto", "categoria", "unidade", "preco_custo",
+                                "estoque", "minimo", "fornecedor"])
 
-    def get_relatorio_clientes(self):
-        # Cria uma nova conexão com o banco
-        mongo = MongoQueries()
-        mongo.connect()
-        # Recupera os dados transformando em um DataFrame
-        query_result = mongo.db["clientes"].find({}, 
-                                                 {"cpf": 1, 
-                                                  "nome": 1, 
-                                                  "_id": 0
-                                                 }).sort("nome", ASCENDING)
-        df_cliente = pd.DataFrame(list(query_result))
-        # Fecha a conexão com o mongo
-        mongo.close()
-        # Exibe o resultado
-        print(df_cliente)
-        input("Pressione Enter para Sair do Relatório de Clientes")
+    def get_relatorio_compras(self):
+        self._executar("COMPRAS", "compras", self.query_compras,
+                       colunas=["codigo", "data", "fornecedor"])
 
-    def get_relatorio_fornecedores(self):
-        # Cria uma nova conexão com o banco
-        mongo = MongoQueries()
-        mongo.connect()
-        # Recupera os dados transformando em um DataFrame
-        query_result = mongo.db["fornecedores"].find({}, 
-                                                     {"cnpj": 1, 
-                                                      "razao_social": 1, 
-                                                      "nome_fantasia": 1, 
-                                                      "_id": 0
-                                                     }).sort("nome_fantasia", ASCENDING)
-        df_fornecedor = pd.DataFrame(list(query_result))
-        # Fecha a conexão com o mongo
-        mongo.close()
-        # Exibe o resultado
-        print(df_fornecedor)        
-        input("Pressione Enter para Sair do Relatório de Fornecedores")
+    # ------------------------------------------------------------------
+    # Execução e formatação
+    # ------------------------------------------------------------------
+    def _executar(self, titulo: str, colecao: str, pipeline: list, colunas: list,
+                  mensagem_vazio: str = "Nenhum registro encontrado."):
+        try:
+            with MongoQueries() as mongo:
+                # collation "pt": ordena textos em português (acentos e maiúsculas no lugar certo)
+                linhas = list(mongo.db[colecao].aggregate(pipeline, collation={"locale": "pt"}))
+        except Exception as erro:
+            print(f"\nNão foi possível gerar o relatório: {erro}")
+            return
 
-    def get_relatorio_pedidos(self):
-        # Cria uma nova conexão com o banco
-        mongo = MongoQueries()
-        mongo.connect()
-        # Recupera os dados transformando em um DataFrame
-        query_result = mongo.db["pedidos"].aggregate([
-                                                    {
-                                                        '$lookup': {
-                                                            'from': 'fornecedores', 
-                                                            'localField': 'cnpj', 
-                                                            'foreignField': 'cnpj', 
-                                                            'as': 'fornecedor'
-                                                        }
-                                                    }, {
-                                                        '$unwind': {
-                                                            'path': '$fornecedor'
-                                                        }
-                                                    }, {
-                                                        '$project': {
-                                                            'codigo_pedido': 1, 
-                                                            'data_pedido': 1, 
-                                                            'empresa': '$fornecedor.nome_fantasia', 
-                                                            'cpf': 1, 
-                                                            '_id': 0
-                                                        }
-                                                    }, {
-                                                        '$lookup': {
-                                                            'from': 'clientes', 
-                                                            'localField': 'cpf', 
-                                                            'foreignField': 'cpf', 
-                                                            'as': 'cliente'
-                                                        }
-                                                    }, {
-                                                        '$unwind': {
-                                                            'path': '$cliente'
-                                                        }
-                                                    }, {
-                                                        '$project': {
-                                                            'codigo_pedido': 1, 
-                                                            'data_pedido': 1, 
-                                                            'empresa': 1, 
-                                                            'cliente': '$cliente.nome', 
-                                                            '_id': 0
-                                                        }
-                                                    }, {
-                                                        '$lookup': {
-                                                            'from': 'itens_pedido', 
-                                                            'localField': 'codigo_pedido', 
-                                                            'foreignField': 'codigo_pedido', 
-                                                            'as': 'item'
-                                                        }
-                                                    }, {
-                                                        '$unwind': {
-                                                            'path': '$item', 'preserveNullAndEmptyArrays': True
-                                                        }
-                                                    }, {
-                                                        '$project': {
-                                                            'codigo_pedido': 1, 
-                                                            'data_pedido': 1, 
-                                                            'empresa': 1, 
-                                                            'cliente': 1, 
-                                                            'item_pedido': '$item.codigo_item_pedido', 
-                                                            'quantidade': '$item.quantidade', 
-                                                            'valor_unitario': '$item.valor_unitario', 
-                                                            'valor_total': {
-                                                                '$multiply': [
-                                                                    '$item.quantidade', '$item.valor_unitario'
-                                                                ]
-                                                            }, 
-                                                            'codigo_produto': '$item.codigo_produto', 
-                                                            '_id': 0
-                                                        }
-                                                    }, {
-                                                        '$lookup': {
-                                                            'from': 'produtos', 
-                                                            'localField': 'codigo_produto', 
-                                                            'foreignField': 'codigo_produto', 
-                                                            'as': 'produto'
-                                                        }
-                                                    }, {
-                                                        '$unwind': {
-                                                            'path': '$produto', 'preserveNullAndEmptyArrays': True
-                                                        }
-                                                    }, {
-                                                        '$project': {
-                                                            'codigo_pedido': 1, 
-                                                            'data_pedido': 1, 
-                                                            'empresa': 1, 
-                                                            'cliente': 1, 
-                                                            'item_pedido': 1, 
-                                                            'quantidade': 1, 
-                                                            'valor_unitario': 1, 
-                                                            'valor_total': 1, 
-                                                            'produto': '$produto.descricao_produto', 
-                                                            '_id': 0
-                                                        }
-                                                    }, {
-                                                        '$sort': {
-                                                            'cliente': 1,
-                                                            'item_pedido': 1
-                                                        }
-                                                    }
-                                                ])
-        df_pedido = pd.DataFrame(list(query_result))
-        # Fecha a conexão com o Mongo
-        mongo.close()
-        print(df_pedido[["codigo_pedido", "data_pedido", "cliente", "empresa", "item_pedido", "produto", "quantidade", "valor_unitario", "valor_total"]])
-        input("Pressione Enter para Sair do Relatório de Pedidos")
-    
-    def get_relatorio_itens_pedidos(self):
-        # Cria uma nova conexão com o banco
-        mongo = MongoQueries()
-        mongo.connect()
-        # Realiza uma consulta no mongo e retorna o cursor resultante para a variável
-        query_result = mongo.db['itens_pedido'].aggregate([{
-                                                            '$lookup':{'from':'produtos',
-                                                                       'localField':'codigo_produto',
-                                                                       'foreignField':'codigo_produto',
-                                                                       'as':'produto'
-                                                                      }
-                                                           },
-                                                           {
-                                                            '$unwind':{"path": "$produto"}
-                                                           },
-                                                           {'$project':{'codigo_pedido':1, 
-                                                                        'codigo_item_pedido':1,
-                                                                    'codigo_produto':'$produto.codigo_produto',
-                                                                    'descricao_produto':'$produto.descricao_produto',
-                                                                    'quantidade':1,
-                                                                    'valor_unitario':1,
-                                                                    'valor_total':{'$multiply':['$quantidade','$valor_unitario']},
-                                                                    '_id':0
-                                                                    }}
-                                                          ])
-        # Converte o cursos em lista e em DataFrame
-        df_itens_pedido = pd.DataFrame(list(query_result))
-        # Troca o tipo das colunas
-        df_itens_pedido.codigo_item_pedido = df_itens_pedido.codigo_item_pedido.astype(int)
-        df_itens_pedido.codigo_pedido = df_itens_pedido.codigo_pedido.astype(int)
-        # Fecha a conexão com o mongo
-        mongo.close()
-        # Exibe o resultado
-        print(df_itens_pedido[["codigo_pedido", "codigo_item_pedido", "codigo_produto", "descricao_produto", "quantidade", "valor_unitario", "valor_total"]])
-        input("Pressione Enter para Sair do Relatório de Itens de Pedidos")
+        print(f"\n===== {titulo} =====")
+        if not linhas:
+            print(mensagem_vazio)
+            return
+        print(self._formatar_tabela(linhas, colunas))
+        print(f"\nTotal de registros: {len(linhas)}")
+
+    def _formatar_valor(self, valor) -> str:
+        if valor is None:
+            return "-"
+        if isinstance(valor, (datetime, date)):
+            return valor.strftime("%d/%m/%Y")
+        if isinstance(valor, float):
+            # 1234.5 -> "1.234,50" (padrão brasileiro)
+            return f"{valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        return str(valor)
+
+    def _formatar_tabela(self, linhas: list, colunas: list) -> str:
+        """Monta uma tabela de texto alinhada a partir da lista de documentos."""
+        titulos = [c.replace("_", " ").upper() for c in colunas]
+        dados = [[self._formatar_valor(linha.get(c)) for c in colunas] for linha in linhas]
+
+        larguras = [max(len(titulos[i]), *(len(d[i]) for d in dados)) for i in range(len(colunas))]
+
+        def montar(valores):
+            return " | ".join(v.ljust(larguras[i]) for i, v in enumerate(valores))
+
+        separador = "-+-".join("-" * l for l in larguras)
+        return "\n".join([montar(titulos), separador] + [montar(d) for d in dados])

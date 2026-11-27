@@ -1,0 +1,3 @@
+pymongo>=4.0
+# Para copiar os dados da C2 do Oracle é preciso o cx_Oracle (já instalado na VM)
+# ou, em outra máquina, o oracledb (pip install oracledb)

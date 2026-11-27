@@ -1,131 +1,153 @@
-from bson import ObjectId
-import pandas as pd
-from model.produtos import Produto
 from conexion.mongo_queries import MongoQueries
+from controller.controller_fornecedor import Controller_Fornecedor
+from controller.entrada import ler_texto, ler_inteiro, ler_decimal, confirmar
+from model.produto import Produto
+
+
+def listar_fornecedores(mongo: MongoQueries):
+    print("\nFornecedores cadastrados:")
+    for f in mongo.db["fornecedores"].find({}, {"_id": 0, "id_fornecedor": 1, "razao_social": 1}) \
+                                     .sort("id_fornecedor", 1):
+        print(f"  {f['id_fornecedor']} - {f['razao_social']}")
+
 
 class Controller_Produto:
+
     def __init__(self):
-        self.mongo = MongoQueries()
-        
+        self.ctrl_fornecedor = Controller_Fornecedor()
+
+    # ------------------------------------------------------------------
+    # INSERIR (edital 7.b)
+    # ------------------------------------------------------------------
     def inserir_produto(self) -> Produto:
-        # Cria uma nova conexão com o banco
-        self.mongo.connect()
-        
-        #Solicita ao usuario a nova descrição do produto
-        descricao_novo_produto = input("Descrição (Novo): ")
-        proximo_produto = self.mongo.db["produtos"].aggregate([
-                                                    {
-                                                        '$group': {
-                                                            '_id': '$produtos', 
-                                                            'proximo_produto': {
-                                                                '$max': '$codigo_produto'
-                                                            }
-                                                        }
-                                                    }, {
-                                                        '$project': {
-                                                            'proximo_produto': {
-                                                                '$sum': [
-                                                                    '$proximo_produto', 1
-                                                                ]
-                                                            }, 
-                                                            '_id': 0
-                                                        }
-                                                    }
-                                                ])
+        print("\n--- Novo produto ---")
+        with MongoQueries() as mongo:
+            # Todo produto pertence a um fornecedor: mostra a lista para o usuário escolher
+            listar_fornecedores(mongo)
+            id_fornecedor = ler_inteiro("Código do fornecedor deste produto", minimo=1)
+            if self.ctrl_fornecedor.buscar(mongo, id_fornecedor) is None:
+                print(f"O fornecedor de código {id_fornecedor} não existe. Cadastre-o primeiro.")
+                return None
 
-        proximo_produto = int(list(proximo_produto)[0]['proximo_produto'])
-        
-        # Insere e Recupera o código do novo produto
-        id_produto = self.mongo.db["produtos"].insert_one({"codigo_produto": proximo_produto, "descricao_produto": descricao_novo_produto})
-        # Recupera os dados do novo produto criado transformando em um DataFrame
-        df_produto = self.recupera_produto(id_produto.inserted_id)
-        # Cria um novo objeto Produto
-        novo_produto = Produto(df_produto.codigo_produto.values[0], df_produto.descricao_produto.values[0])
-        # Exibe os atributos do novo produto
-        print(novo_produto.to_string())
-        self.mongo.close()
-        # Retorna o objeto novo_produto para utilização posterior, caso necessário
-        return novo_produto
+            nome = ler_texto("Nome do produto", tamanho_max=100)
+            categoria = ler_texto("Categoria", tamanho_max=50)
+            unidade = ler_texto("Unidade de medida (ex.: UN, KG, CX)", tamanho_max=10).upper()
+            preco_custo = ler_decimal("Preço de custo (R$)")
+            qtd_estoque = ler_inteiro("Quantidade em estoque", minimo=0, padrao=0)
+            estoque_minimo = ler_inteiro("Estoque mínimo", minimo=0)
 
+            id_produto = mongo.next_id("produtos", "id_produto")
+            mongo.db["produtos"].insert_one({
+                "id_produto": id_produto,
+                "nome": nome,
+                "categoria": categoria,
+                "unidade_medida": unidade,
+                "preco_custo": preco_custo,
+                "qtd_estoque": qtd_estoque,
+                "estoque_minimo": estoque_minimo,
+                "id_fornecedor": id_fornecedor,
+            })
+            produto = self.buscar(mongo, id_produto)
+
+        print("\nProduto cadastrado com sucesso:")
+        print(produto.to_string())
+        return produto
+
+    # ------------------------------------------------------------------
+    # ATUALIZAR (edital 7.d)
+    # ------------------------------------------------------------------
     def atualizar_produto(self) -> Produto:
-        # Cria uma nova conexão com o banco que permite alteração
-        self.mongo.connect()
+        with MongoQueries() as mongo:
+            id_produto = ler_inteiro("\nCódigo do produto que deseja alterar", minimo=1)
+            produto = self.buscar(mongo, id_produto)
+            if produto is None:
+                print(f"O produto de código {id_produto} não existe.")
+                return None
 
-        # Solicita ao usuário o código do produto a ser alterado
-        codigo_produto = int(input("Código do Produto que irá alterar: "))        
+            print("\nDados atuais:")
+            print(produto.to_string())
+            print("\nDigite os novos valores (ENTER mantém o valor atual):")
 
-        # Verifica se o produto existe na base de dados
-        if not self.verifica_existencia_produto(codigo_produto):
-            # Solicita a nova descrição do produto
-            nova_descricao_produto = input("Descrição (Novo): ")
-            # Atualiza a descrição do produto existente
-            self.mongo.db["produtos"].update_one({"codigo_produto": codigo_produto}, {"$set": {"descricao_produto": nova_descricao_produto}})
-            # Recupera os dados do novo produto criado transformando em um DataFrame
-            df_produto = self.recupera_produto_codigo(codigo_produto)
-            # Cria um novo objeto Produto
-            produto_atualizado = Produto(df_produto.codigo_produto.values[0], df_produto.descricao_produto.values[0])
-            # Exibe os atributos do novo produto
-            print(produto_atualizado.to_string())
-            self.mongo.close()
-            # Retorna o objeto produto_atualizado para utilização posterior, caso necessário
-            return produto_atualizado
-        else:
-            self.mongo.close()
-            print(f"O código {codigo_produto} não existe.")
-            return None
+            nome = ler_texto("Nome do produto", tamanho_max=100, atual=produto.get_nome())
+            categoria = ler_texto("Categoria", tamanho_max=50, atual=produto.get_categoria())
+            unidade = ler_texto("Unidade de medida", tamanho_max=10,
+                                atual=produto.get_unidade_medida()).upper()
+            preco_custo = ler_decimal("Preço de custo (R$)", atual=produto.get_preco_custo())
+            qtd_estoque = ler_inteiro("Quantidade em estoque", minimo=0, atual=produto.get_qtd_estoque())
+            estoque_minimo = ler_inteiro("Estoque mínimo", minimo=0, atual=produto.get_estoque_minimo())
 
+            # Só permite trocar o fornecedor se o produto ainda não aparece em nenhuma compra,
+            # porque cada compra só pode ter produtos do fornecedor dela
+            id_fornecedor = produto.get_fornecedor().get_id_fornecedor()
+            if mongo.db["itens_compra"].count_documents({"id_produto": id_produto}) > 0:
+                print("(O fornecedor não pode ser alterado: este produto já aparece em compras.)")
+            else:
+                novo = ler_inteiro("Código do fornecedor", minimo=1, atual=id_fornecedor)
+                if novo != id_fornecedor and self.ctrl_fornecedor.buscar(mongo, novo) is None:
+                    print(f"O fornecedor {novo} não existe. O fornecedor atual foi mantido.")
+                else:
+                    id_fornecedor = novo
+
+            mongo.db["produtos"].update_one(
+                {"id_produto": id_produto},
+                {"$set": {"nome": nome,
+                          "categoria": categoria,
+                          "unidade_medida": unidade,
+                          "preco_custo": preco_custo,
+                          "qtd_estoque": qtd_estoque,
+                          "estoque_minimo": estoque_minimo,
+                          "id_fornecedor": id_fornecedor}})
+            produto = self.buscar(mongo, id_produto)
+
+        print("\nProduto atualizado:")
+        print(produto.to_string())
+        return produto
+
+    # ------------------------------------------------------------------
+    # REMOVER (edital 7.c)
+    # ------------------------------------------------------------------
     def excluir_produto(self):
-        # Cria uma nova conexão com o banco que permite alteração
-        self.mongo.connect()
+        with MongoQueries() as mongo:
+            id_produto = ler_inteiro("\nCódigo do produto que deseja remover", minimo=1)
+            produto = self.buscar(mongo, id_produto)
+            if produto is None:
+                print(f"O produto de código {id_produto} não existe.")
+                return False
 
-        # Solicita ao usuário o código do produto a ser alterado
-        codigo_produto = int(input("Código do Produto que irá excluir: "))        
+            print(produto.to_string())
+            if not confirmar("Deseja realmente remover este produto?"):
+                print("Remoção cancelada.")
+                return "cancelado"   # volta ao menu principal (edital 7.c.5)
 
-        # Verifica se o produto existe na base de dados
-        if not self.verifica_existencia_produto(codigo_produto):            
-            # Recupera os dados do novo produto criado transformando em um DataFrame
-            df_produto = self.recupera_produto_codigo(codigo_produto)
-            # Revome o produto da tabela
-            self.mongo.db["produtos"].delete_one({"codigo_produto": codigo_produto})
-            # Cria um novo objeto Produto para informar que foi removido
-            produto_excluido = Produto(df_produto.codigo_produto.values[0], df_produto.descricao_produto.values[0])
-            # Exibe os atributos do produto excluído
-            print("Produto Removido com Sucesso!")
-            print(produto_excluido.to_string())
-            self.mongo.close()
-        else:
-            self.mongo.close()
-            print(f"O código {codigo_produto} não existe.")
+            # (7.c.5.i) Verifica se o produto é referenciado na coleção itens_compra
+            qtd_itens = mongo.db["itens_compra"].count_documents({"id_produto": id_produto})
+            if qtd_itens > 0:
+                print(f"\nAtenção: este produto aparece em {qtd_itens} item(ns) de compra.")
+                if not confirmar("Deseja remover também esses itens de compra?"):
+                    print("O produto não pode ser removido enquanto aparecer em compras.")
+                    return False
+                mongo.db["itens_compra"].delete_many({"id_produto": id_produto})
 
-    def verifica_existencia_produto(self, codigo:int=None, external: bool = False) -> bool:
-        if external:
-            # Cria uma nova conexão com o banco que permite alteração
-            self.mongo.connect()
+            mongo.db["produtos"].delete_one({"id_produto": id_produto})
 
-        # Recupera os dados do novo produto criado transformando em um DataFrame
-        df_produto = pd.DataFrame(self.mongo.db["produtos"].find({"codigo_produto":codigo}, {"codigo_produto": 1, "descricao_produto": 1, "_id": 0}))
+        print("\nProduto removido com sucesso:")
+        print(produto.to_string())
+        return True
 
-        if external:
-            # Fecha a conexão com o Mongo
-            self.mongo.close()
-
-        return df_produto.empty
-
-    def recupera_produto(self, _id:ObjectId=None) -> pd.DataFrame:
-        # Recupera os dados do novo produto criado transformando em um DataFrame
-        df_produto = pd.DataFrame(list(self.mongo.db["produtos"].find({"_id":_id}, {"codigo_produto": 1, "descricao_produto": 1, "_id": 0})))
-        return df_produto
-
-    def recupera_produto_codigo(self, codigo:int=None, external: bool = False) -> pd.DataFrame:
-        if external:
-            # Cria uma nova conexão com o banco que permite alteração
-            self.mongo.connect()
-
-        # Recupera os dados do novo produto criado transformando em um DataFrame
-        df_produto = pd.DataFrame(list(self.mongo.db["produtos"].find({"codigo_produto":codigo}, {"codigo_produto": 1, "descricao_produto": 1, "_id": 0})))
-
-        if external:
-            # Fecha a conexão com o Mongo
-            self.mongo.close()
-
-        return df_produto
+    # ------------------------------------------------------------------
+    # Funções de apoio
+    # ------------------------------------------------------------------
+    def buscar(self, mongo: MongoQueries, id_produto: int) -> Produto:
+        """Busca o produto junto com o fornecedor dele ($lookup)."""
+        docs = list(mongo.db["produtos"].aggregate([
+            {"$match": {"id_produto": id_produto}},
+            {"$lookup": {"from": "fornecedores", "localField": "id_fornecedor",
+                         "foreignField": "id_fornecedor", "as": "fornecedor"}},
+            {"$unwind": "$fornecedor"},
+        ]))
+        if not docs:
+            return None
+        p = docs[0]
+        fornecedor = Controller_Fornecedor.de_documento(p["fornecedor"])
+        return Produto(p["id_produto"], p["nome"], p["categoria"], p["unidade_medida"],
+                       float(p["preco_custo"]), int(p["qtd_estoque"]), int(p["estoque_minimo"]), fornecedor)
