@@ -164,4 +164,4 @@ python principal.py
 
 ## Vídeo demonstrativo
 
-[Link do vídeo](https://youtu.be/NcVyrtrrQmA?is=3JFoOLjJsPovJIIW))
+[Link do vídeo](https://youtu.be/NcVyrtrrQmA?is=3JFoOLjJsPovJIIW)
