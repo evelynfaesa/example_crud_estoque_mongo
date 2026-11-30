@@ -136,7 +136,7 @@ python createCollectionsAndData.py --exemplo
 ```
 
 O script apaga e recria as coleções `fornecedores`, `produtos`, `compras` e `itens_compra`.
-Com os dados da C2, devem ser lidos 5 fornecedores, 12 produtos, 8 compras e 18 itens de compra.
+Com os dados da C2, devem ser lidos 5 fornecedores, 3 produtos, 8 compras e 5 itens de compra.
 
 ### 8. Executar o sistema
 
